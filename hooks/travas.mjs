@@ -1,5 +1,5 @@
 // Travas do plugin sankhya-analista (hooks do Claude Code).
-//   node travas.mjs pre     PreToolUse: bloqueia segredo, banco fora do MCP e commit de dados
+//   node travas.mjs pre     PreToolUse: bloqueia segredo, banco fora do MCP, commit de dados e, no navegador, botao que grava
 //   node travas.mjs sessao  SessionStart: injeta as regras do analista no repositorio da empresa
 //   node travas.mjs commit  pre-commit do git (scripts/instalar.mjs): barra dados e segredo, para qualquer agente
 // Teste: node travas.mjs --teste
@@ -19,6 +19,38 @@ const CLIENTE_BANCO = /\b(sqlplus|sqlcl|sqlldr|impdp|expdp|cx_oracle|oracledb)\b
 const API_SANKHYA = /service\.sbr|DbExplorerSP|ExecQuerySP|CRUDServiceProvider|MobileLoginSP|\/mge(com)?\/|api\.sankhya\.com\.br/i;
 // cofres de senha pela linha de comando (1Password, Keychain, Windows, Vault)
 const COFRE = /(^|[\s;&|"'])op(\.exe)?\s+(read|item|inject|run|signin)\b|\bsecurity\s+find-(generic|internet)-password\b|\bcmdkey\b|Get-StoredCredential|\bvault\s+kv\s+get\b/i;
+
+// Navegador do agente (Claude in Chrome, navegador do Claude Desktop): le e preenche, quem grava e a pessoa.
+const NAVEGADOR = /^mcp__(claude-in-chrome|Claude_Browser|remote-devices__Claude_Browser)__/i;
+// Servicos que o navegador chamaria por fora da tela (sem "/mge/": o endereco das telas do Sankhya tem esse trecho)
+const SERVICO_SANKHYA = /service\.sbr|DbExplorerSP|ExecQuerySP|CRUDServiceProvider|MobileLoginSP|api\.sankhya\.com\.br/i;
+// Botoes que gravam, aprovam, cancelam, geram ou apagam: so a pessoa clica
+const BOTAO_GRAVA = /\b(salvar|gravar|aprovar|liberar|confirmar|cancelar|enviar|gerar|faturar|baixar|estornar|excluir|apagar|deletar)\b/i;
+
+function textosDe(valor, fundo = 0) {
+  if (typeof valor === 'string') return [valor];
+  if (fundo > 3 || valor === null || typeof valor !== 'object') return [];
+  return Object.values(valor).flatMap(v => textosDe(v, fundo + 1));
+}
+
+// Devolve o motivo do bloqueio de uma acao do navegador ou null. O hook so ve o que a ferramenta entrega
+// (texto, ref, endereco): clique por coordenada passa, e ai vale a regra da skill operar-no-chrome.
+function decidirNavegador(ferramenta, e) {
+  const textos = textosDe(e);
+  if (textos.some(t => SERVICO_SANKHYA.test(t))) {
+    return 'Nada de chamar os servicos do Sankhya (service.sbr, DbExplorerSP, CRUDServiceProvider...) pelo navegador: '
+      + 'eles executam SQL e gravam por fora da tela. Navegue pelas telas e consulte o banco so pelo MCP oracle do plugin.';
+  }
+  const acao = `${ferramenta} ${e.action ?? ''}`;
+  if (/form_input|\btype\b|fill|input/i.test(acao) && textos.some(t => /\b(senha|password)\b/i.test(t))) {
+    return 'O agente nao digita senha. Entre no Sankhya pela pessoa e depois continue.';
+  }
+  if (/click|press|submit/i.test(acao) && textos.some(t => BOTAO_GRAVA.test(t))) {
+    return 'Este botao grava, aprova, cancela, gera ou apaga: quem clica e a pessoa. '
+      + 'Deixe a tela preenchida, diga qual botao e em qual tela, e espere ela avisar.';
+  }
+  return null;
+}
 
 function arquivosDoCommit(cwd, comando) {
   const git = args => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -42,6 +74,7 @@ export function decidir({ tool_name: ferramenta, tool_input: e = {}, cwd }, comm
     }
     return null;
   }
+  if (NAVEGADOR.test(String(ferramenta))) return decidirNavegador(ferramenta, e);
   if (!['Bash', 'PowerShell'].includes(ferramenta)) return null;
   const cmd = String(e.command ?? '');
   if (SEGREDO.test(cmd) && !/\.gitignore/.test(cmd)) {
@@ -161,6 +194,22 @@ function testes() {
   assert.ok(bash('git commit -am "x"', () => ['Result_12.json']));
   assert.equal(bash('git commit -m "x"', () => ['sql/a.sql', 'conhecimento/TGFCAB.md']), null);
   assert.equal(decidir({ tool_name: 'PowerShell', tool_input: { command: 'git status' } }), null);
+  // navegador: servico do Sankhya, senha e botao que grava barram; ler, navegar e preencher passam
+  const nav = (ferramenta, tool_input) => decidir({ tool_name: `mcp__claude-in-chrome__${ferramenta}`, tool_input });
+  assert.ok(nav('navigate', { url: 'https://erp.exemplo/mge/service.sbr?serviceName=DbExplorerSP.executeQuery' }));
+  assert.ok(nav('javascript_tool', { text: "fetch('/mge/service.sbr?serviceName=CRUDServiceProvider.saveRecord')" }));
+  assert.equal(nav('navigate', { url: 'https://erp.exemplo/mge/system.jsp#app/abc' }), null);
+  assert.ok(nav('computer', { action: 'left_click', text: 'Salvar' }));
+  assert.ok(nav('computer', { action: 'left_click', ref: 'botao Gerar Pedidos' }));
+  assert.ok(nav('computer', { action: 'left_click', text: 'Excluir' }));
+  assert.equal(nav('computer', { action: 'left_click', text: 'Aplicar' }), null);
+  assert.equal(nav('computer', { action: 'left_click', coordinate: [120, 340] }), null);
+  assert.equal(nav('read_page', { filter: 'Salvar' }), null); // ler o que existe na tela nao grava
+  assert.equal(nav('computer', { action: 'screenshot' }), null);
+  assert.equal(nav('form_input', { ref: 'Quantidade', value: '6' }), null);
+  assert.ok(nav('form_input', { ref: 'campo senha', value: 'x' }));
+  assert.ok(decidir({ tool_name: 'mcp__Claude_Browser__click', tool_input: { text: 'Aprovar' } }));
+  assert.equal(decidir({ tool_name: 'mcp__outro__click', tool_input: { text: 'Salvar' } }), null);
   const v = (t, e) => verificarTexto(t, e).join('; ');
   assert.equal(v('- `TGFCUS.DTATUAL` guarda a data do custo (confirmado em 3 bases, 4.34 a 4.36, nov/2026).'), '');
   assert.equal(v('Ver o artigo https://ajuda.sankhya.com.br/hc/pt-br/articles/360044611094'), '');

@@ -165,6 +165,7 @@ quem o tiver registrado, as skills usam também.
 | `comecar` | Primeiro uso numa empresa: conexão, privilégios, dicionário e estrutura do repositório |
 | `mapear-banco` | Extrair ou atualizar o dicionário e o grafo de ligações |
 | `investigar` | Problema no Sankhya: erro, valor errado, rotina que falha, rejeição do eSocial |
+| `operar-no-chrome` | Trabalhar nas telas do Sankhya pelo navegador: ler, preencher como rascunho e conferir no banco depois que a pessoa salvar |
 | `investigar-trava` | De onde vem uma mensagem de bloqueio (nativa, regra de negócio, trigger, procedure, evento Java) |
 | `analise-impacto` | O que depende de um campo, tabela adicional (`AD_`) ou objeto antes de mudar |
 | `consulta-sql` | Montar, corrigir e validar consultas Oracle para análise ou painel |
