@@ -1,5 +1,5 @@
 {
-  "description": "Regras do analista no inicio da sessao e travas: segredo, banco fora do MCP e commit de dados",
+  "description": "Regras do analista no inicio da sessao e travas: segredo, banco fora do MCP, commit de dados e botao que grava no navegador",
   "hooks": {
     "SessionStart": [
       {
@@ -10,7 +10,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Write|Edit|Grep",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|Grep|mcp__claude-in-chrome__.*|mcp__Claude_Browser__.*|mcp__remote-devices__Claude_Browser__.*",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/travas.mjs", "pre"], "timeout": 15 }
         ]
