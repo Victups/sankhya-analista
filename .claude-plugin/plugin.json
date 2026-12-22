@@ -5,6 +5,11 @@
   "author": { "name": "victor pereira" },
   "keywords": ["sankhya", "oracle", "erp", "sql", "dicionario"],
   "userConfig": {
+    "acesso": {
+      "type": "string",
+      "title": "Como acessar o banco",
+      "description": "oracle (só Oracle direto), gateway (só o API Gateway do Sankhya) ou oracle_e_gateway (Oracle direto e, se a VPN cair, o gateway). Vazio: Oracle se configurado, senão gateway. Vazio aqui: usa SANKHYA_ACESSO."
+    },
     "oracle_connect_string": {
       "type": "string",
       "title": "Banco de produção (host:porta/serviço)",
@@ -76,6 +81,7 @@
       "command": "node",
       "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/oracle.mjs"],
       "env": {
+        "CFG_ACESSO": "${user_config.acesso}",
         "CFG_ORACLE_CONNECT_STRING": "${user_config.oracle_connect_string}",
         "CFG_ORACLE_USER": "${user_config.oracle_user}",
         "CFG_ORACLE_PASSWORD": "${user_config.oracle_password}",

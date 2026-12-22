@@ -52,6 +52,12 @@ export function converter(v) {
   return v;
 }
 
+export function dataGateway(v) {
+  const m = typeof v === 'string' && v.match(/^(\d{2})(\d{2})(\d{4})(?: (\d{2}:\d{2}:\d{2}))?$/);
+  if (!m) return converter(v);
+  return `${m[3]}-${m[2]}-${m[1]}${m[4] && m[4] !== '00:00:00' ? ` ${m[4]}` : ''}`;
+}
+
 // Executa um SQL (ja validado) e devolve { colunas, linhas } com as linhas em listas.
 export async function executarSql(cfg, sql) {
   const url = `${cfg.url}/gateway/v1/mge/service.sbr?serviceName=DbExplorerSP.executeQuery&outputType=json`;
@@ -66,8 +72,10 @@ export async function executarSql(cfg, sql) {
   const dados = await r.json();
   if (String(dados.status) !== '1') throw new Error(`Sankhya recusou a consulta: ${dados.statusMessage ?? 'sem mensagem'}`);
   const corpoResp = dados.responseBody ?? {};
-  const colunas = (corpoResp.fieldsMetadata ?? corpoResp.fields ?? []).map(f => String(f?.name ?? f).toUpperCase());
-  const linhas = (corpoResp.rows ?? []).map(l => l.map(converter));
+  const meta = corpoResp.fieldsMetadata ?? corpoResp.fields ?? [];
+  const colunas = meta.map(f => String(f?.name ?? f).toUpperCase());
+  const datas = meta.map(f => f?.userType === 'H');
+  const linhas = (corpoResp.rows ?? []).map(l => l.map((v, i) => (datas[i] ? dataGateway(v) : converter(v))));
   return { colunas, linhas };
 }
 
@@ -78,6 +86,9 @@ export async function testes() {
   assert.equal(converter('05/01/2026 00:00:00'), '2026-01-05');
   assert.equal(converter('TGFCAB'), 'TGFCAB');
   assert.equal(converter(42), 42);
+  assert.equal(dataGateway('01122026 00:00:00'), '2026-12-01');
+  assert.equal(dataGateway('01122026 10:08:12'), '2026-12-01 10:08:12');
+  assert.equal(dataGateway(null), null);
 
   // gateway falso: o primeiro token "vence" na segunda consulta (401) e o servidor deve renovar
   const pedidos = [];
@@ -98,7 +109,7 @@ export async function testes() {
         return res.end('{}');
       }
       if (sql.includes('ERRO')) return res.end(JSON.stringify({ status: '0', statusMessage: 'ORA-00942: tabela ou view nao existe' }));
-      return res.end(JSON.stringify({ status: '1', responseBody: { fieldsMetadata: [{ name: 'codemp' }, { name: 'VALOR' }, { name: 'DTNEG' }], rows: [[1, '1.500,25', '02/03/2026 00:00:00']] } }));
+      return res.end(JSON.stringify({ status: '1', responseBody: { fieldsMetadata: [{ name: 'codemp' }, { name: 'VALOR' }, { name: 'DTNEG', userType: 'H' }], rows: [[1, '1.500,25', '02032026 00:00:00']] } }));
     });
   });
   await new Promise(r => servidor.listen(0, '127.0.0.1', r));

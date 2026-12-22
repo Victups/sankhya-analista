@@ -41,7 +41,7 @@ export function variaveis(conexao) {
   const conexaoBanco = pre => ['CONNECT_STRING', 'USER', 'PASSWORD', 'SCHEMA'].map(x => `${pre}_${x}`);
   const gateway = pre => ['CLIENT_ID', 'CLIENT_SECRET', 'X_TOKEN', 'API_URL'].map(x => `${pre}_${x}`);
   return [...conexaoBanco(o), ...conexaoBanco(`${o}_TESTE`), ...gateway(s), ...gateway(`${s}_TESTE`),
-    'ORACLE_CALL_TIMEOUT_MS', 'ORACLE_CLIENT_LIB_DIR'];
+    `${s}_ACESSO`, 'ORACLE_CALL_TIMEOUT_MS', 'ORACLE_CLIENT_LIB_DIR'];
 }
 
 // Trecho entre marcas: troca o que ja existe (rodar de novo atualiza) ou acrescenta no fim. Nada fora das marcas muda.
