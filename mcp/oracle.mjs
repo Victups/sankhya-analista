@@ -126,18 +126,49 @@ const identificador = s => {
   return s;
 };
 
-// Abre a base pelo Oracle direto (preferido) ou, sem ele, pelo gateway do Sankhya. Devolve um executor:
-// { modo, dono, usuario, versao, linhas(sql, { max, tudo }) -> { colunas, linhas }, fechar() }.
+export const MODOS_ACESSO = ['oracle', 'gateway', 'oracle_e_gateway'];
+function modoAcesso() {
+  const conexao = lerVariavel('SANKHYA_CONEXAO')?.toUpperCase();
+  const v = (conexao ? lerVariavel(`SANKHYA_${conexao}_ACESSO`) : opcao('CFG_ACESSO', 'SANKHYA_ACESSO'))?.trim().toLowerCase();
+  if (!v) return '';
+  if (!MODOS_ACESSO.includes(v)) throw new Error(`Acesso invalido: ${v}. Use ${MODOS_ACESSO.join(', ')} ou deixe vazio.`);
+  return v;
+}
+
+export const ehFalhaDeRede = e => /NJS-(500|501|503|510|511|521)|ORA-(03113|03114|03135|12170|12514|12541|12543|12545)|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/i
+  .test(String(e?.message ?? e));
+
+const oracleForaAte = new Map();
+
 async function abrir(base) {
+  const acesso = modoAcesso();
+  const api = acesso === 'oracle' ? null : configApi(base);
+  const semApi = `Configure o gateway do Sankhya (SANKHYA_CLIENT_ID, SANKHYA_CLIENT_SECRET, SANKHYA_X_TOKEN); veja o README.`;
+  if (acesso === 'gateway') {
+    if (!api) throw new Error(`Acesso "gateway" sem credenciais da base ${base}. ${semApi}`);
+    return abrirApi(api);
+  }
   let cfg;
   try {
     cfg = config(base);
   } catch (e) {
-    const api = configApi(base);
-    if (!api) throw new Error(`${e.message} Sem Oracle direto, configure o gateway do Sankhya (SANKHYA_CLIENT_ID, SANKHYA_CLIENT_SECRET, SANKHYA_X_TOKEN); veja o README.`);
+    if (!api) throw new Error(acesso === 'oracle' ? e.message : `${e.message} Sem Oracle direto: ${semApi}`);
     return abrirApi(api);
   }
-  const { conn, dono, usuario } = await conectar(base, cfg);
+  const reserva = acesso === 'oracle_e_gateway' && api;
+  if (reserva && Date.now() < (oracleForaAte.get(base) ?? 0)) return abrirApi(api, true);
+  let conexao;
+  try {
+    conexao = await conectar(base, cfg);
+  } catch (e) {
+    if (!reserva || !ehFalhaDeRede(e)) throw e;
+    oracleForaAte.set(base, Date.now() + 120_000);
+    const pool = pools.get(base);
+    pools.delete(base);
+    pool?.close(0).catch(() => {});
+    return abrirApi(api, true);
+  }
+  const { conn, dono, usuario } = conexao;
   return {
     modo: 'oracle', dono, usuario, versao: conn.oracleServerVersionString,
     async linhas(sql, { max } = {}) {
@@ -151,7 +182,7 @@ async function abrir(base) {
   };
 }
 
-async function abrirApi(api) {
+async function abrirApi(api, reserva = false) {
   const linhas = async (sql, { max, tudo } = {}) => {
     if (max) return executarSql(api, `SELECT * FROM (${sql}) WHERE ROWNUM <= ${Number(max)}`);
     if (!tudo) return executarSql(api, sql);
@@ -170,7 +201,7 @@ async function abrirApi(api) {
   try {
     versao = (await linhas("SELECT VERSION FROM PRODUCT_COMPONENT_VERSION WHERE PRODUCT LIKE 'Oracle%'", { max: 1 })).linhas[0]?.[0] ?? '?';
   } catch { /* sem acesso a versao */ }
-  return { modo: 'api', dono: identificador(String(dono)), usuario: String(usuario), versao, linhas, fechar: async () => {} };
+  return { modo: 'api', reserva, dono: identificador(String(dono)), usuario: String(usuario), versao, linhas, fechar: async () => {} };
 }
 
 async function conectar(base, cfg) {
@@ -216,11 +247,13 @@ async function consultar(sql, maxLinhas, base) {
     const colunas = r.colunas;
     let linhas = r.linhas.slice(0, limite).map(l => l.map(v => serializar(v)));
     let truncado = r.linhas.length > limite;
-    let json = JSON.stringify({ colunas, linhas, linhas_retornadas: linhas.length, truncado });
+    const aviso = exec.reserva ? { aviso: 'Oracle fora do ar (VPN?): consulta feita pelo gateway do Sankhya' } : {};
+    const montar = () => JSON.stringify({ colunas, linhas, linhas_retornadas: linhas.length, truncado, ...aviso });
+    let json = montar();
     while (json.length > MAX_CARACTERES && linhas.length > 1) {
       linhas = linhas.slice(0, Math.ceil(linhas.length / 2));
       truncado = true;
-      json = JSON.stringify({ colunas, linhas, linhas_retornadas: linhas.length, truncado });
+      json = montar();
     }
     return json;
   });
@@ -303,7 +336,7 @@ async function verificar(base) {
     return [
       `Base: ${base} | Usuario: ${usuario} | Tabelas do esquema: ${dono} | Sankhya ${await versaoSankhya(exec) ?? '?'} | Oracle ${exec.versao}`,
       exec.modo === 'api'
-        ? 'Acesso: API do gateway (DbExplorerSP). Sem transacao somente leitura: so a trava de SQL do plugin protege.'
+        ? `Acesso: API do gateway (DbExplorerSP)${exec.reserva ? ', porque o Oracle direto esta fora do ar (VPN?)' : ''}. Sem transacao somente leitura: so a trava de SQL do plugin protege.`
         : 'Acesso: Oracle direto, em transacao somente leitura.',
       `Enxerga o Sankhya: ${sankhya}`,
       `Pode gravar no banco: ${podeGravar ? 'SIM' : 'NAO (so leitura)'}`,
@@ -670,10 +703,23 @@ async function testesApi() {
     assert.throws(() => arquivoDeDados('../dicionario/campos.json'), /arquivo \.csv ou \.json de dados/);
     assert.throws(() => arquivoDeDados('teste_exportacao.txt'), /arquivo \.csv ou \.json de dados/);
     assert.equal(ocultar('falhou id-nuvem com Bearer abc.def'), 'falhou *** com Bearer ***');
+    Object.assign(process.env, { ORACLE_NUVEM_CONNECT_STRING: '127.0.0.1:1/ORCL', ORACLE_NUVEM_USER: 'u', ORACLE_NUVEM_PASSWORD: 'p' });
+    process.env.SANKHYA_NUVEM_ACESSO = 'oracle_e_gateway';
+    const reserva = JSON.parse(await consultar('SELECT VALOR FROM T', 2, 'producao'));
+    assert.match(reserva.aviso, /Oracle fora do ar/);
+    assert.match(await verificar('producao'), /fora do ar/);
+    process.env.SANKHYA_NUVEM_ACESSO = 'oracle';
+    await assert.rejects(consultar('SELECT VALOR FROM T', 2, 'producao'), e => ehFalhaDeRede(e));
+    process.env.SANKHYA_NUVEM_ACESSO = 'Gateway';
+    assert.equal(JSON.parse(await consultar('SELECT VALOR FROM T', 2, 'producao')).aviso, undefined);
+    process.env.SANKHYA_NUVEM_ACESSO = 'banco';
+    await assert.rejects(consultar('SELECT 1 FROM DUAL', 2, 'producao'), /Acesso invalido/);
+    assert.ok(!ehFalhaDeRede(new Error('ORA-01017: usuario/senha invalidos')));
+    assert.ok(!ehFalhaDeRede(new Error('ORA-00942: tabela ou view nao existe')));
   } finally {
     servidor.close();
     rmSync(pasta, { recursive: true, force: true });
-    for (const n of Object.keys(process.env)) if (n.startsWith('SANKHYA_')) delete process.env[n];
+    for (const n of Object.keys(process.env)) if (/^(SANKHYA_|ORACLE_NUVEM_)/.test(n)) delete process.env[n];
     indice = undefined;
   }
   console.log('modo API (gateway falso): todos os testes passaram');

@@ -262,15 +262,23 @@ Opcionais, só por variável: `ORACLE_CLIENT_LIB_DIR` (Oracle Instant Client, pa
 </details>
 
 <details>
-<summary><b>Sem acesso direto ao Oracle</b> (Sankhya na nuvem: API Gateway)</summary>
+<summary><b>API Gateway</b> (sem acesso direto ao Oracle, ou como reserva quando a VPN cai)</summary>
 
 <br>
 
 Preencha `api_client_id`, `api_client_secret` e `api_x_token` (ou `SANKHYA_CLIENT_ID`, `SANKHYA_CLIENT_SECRET`,
 `SANKHYA_X_TOKEN`; `SANKHYA_API_URL` para o sandbox). As consultas vão pelo `DbExplorerSP.executeQuery`, com a mesma
-trava de SQL, mas sem transação somente leitura. Base com Oracle direto configurado usa o Oracle; sem ele, usa a API.
-Para outras bases ou conexões com nome, o padrão é o mesmo do Oracle (`SANKHYA_TESTE_CLIENT_ID`,
-`SANKHYA_ACME_CLIENT_ID`...).
+trava de SQL, mas sem transação somente leitura. Para outras bases ou conexões com nome, o padrão é o mesmo do Oracle
+(`SANKHYA_TESTE_CLIENT_ID`, `SANKHYA_ACME_CLIENT_ID`...).
+
+A opção `acesso` (ou `SANKHYA_ACESSO`; com conexão com nome, `SANKHYA_<CONEXAO>_ACESSO`) escolhe o caminho:
+
+| Valor | Comportamento |
+|---|---|
+| `oracle` | Só Oracle direto. |
+| `gateway` | Só o gateway, mesmo com Oracle configurado. Não precisa de VPN nem de usuário do banco. |
+| `oracle_e_gateway` | Oracle direto; se a rede cair (VPN fora), a mesma base pelo gateway por 2 minutos, e a resposta traz um aviso. Erro de SQL ou de senha não cai para o gateway. |
+| vazio | Oracle se configurado; senão, gateway. |
 
 </details>
 
