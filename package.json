@@ -11,7 +11,7 @@
     "teste": "node mcp/oracle.mjs --teste && node mcp/ajuda.mjs --teste && node mcp/teste-protocolo.mjs && node hooks/travas.mjs --teste && node scripts/instalar.mjs --teste && node hooks/travas.mjs texto conhecimento-geral"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "oracledb": "^26.0.0",
     "zod": "^4.6.7"
   }
